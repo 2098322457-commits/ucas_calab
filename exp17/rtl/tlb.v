@@ -8,17 +8,17 @@ module tlb
     input  wire                      clk,
 
     // search port 0 (for fetch)
-    input  wire [              18:0] s0_vppn,
-    input  wire                      s0_va_bit12,
-    input  wire [               9:0] s0_asid,
-    output wire                      s0_found,
-    output wire [$clog2(TLBNUM)-1:0] s0_index,
-    output wire [              19:0] s0_ppn,
-    output wire [               5:0] s0_ps,
-    output wire [               1:0] s0_plv,
-    output wire [               1:0] s0_mat,
-    output wire                      s0_d,
-    output wire                      s0_v,
+    input  wire [              18:0] s0_vppn,       //虚页号
+    input  wire                      s0_va_bit12,   //奇偶选位
+    input  wire [               9:0] s0_asid,       //进程号
+    output wire                      s0_found,      //查找结果
+    output wire [$clog2(TLBNUM)-1:0] s0_index,      //命中项号
+    output wire [              19:0] s0_ppn,        //查找物理号
+    output wire [               5:0] s0_ps,         //页大小
+    output wire [               1:0] s0_plv,        //页的特权级
+    output wire [               1:0] s0_mat,        //内存访问类型
+    output wire                      s0_d,          //脏位
+    output wire                      s0_v,          //有效位
 
     // search port 1 (for load/store)
     input  wire [              18:0] s1_vppn,
@@ -40,11 +40,11 @@ module tlb
     // write port
     input  wire                      we,
     input  wire [$clog2(TLBNUM)-1:0] w_index,
-    input  wire                      w_e,
+    input  wire                      w_e,       //有效位
     input  wire [              18:0] w_vppn,
     input  wire [               5:0] w_ps,
     input  wire [               9:0] w_asid,
-    input  wire                      w_g,
+    input  wire                      w_g,       //全局位
     input  wire [              19:0] w_ppn0,
     input  wire [               1:0] w_plv0,
     input  wire [               1:0] w_mat0,
@@ -101,7 +101,7 @@ generate
     for(i = 0; i<TLBNUM; i = i+1)begin : gen_match
     //命中项
     assign match0[i] = (s0_vppn[18:10] == tlb_vppn[i][18:10])       //同一虚页范围
-                       && (tlb_ps4MB[i] || (s0_vppn[9:0] == tlb_vppn[i][9:0]))  //大页则继续，小页则比较低9位
+                       && (tlb_ps4MB[i] || (s0_vppn[9:0] == tlb_vppn[i][9:0]))  //大页4MB只需要比较高9位，小页需要多比较10位
                        && ((s0_asid == tlb_asid[i]) || tlb_g[i]);   //进程号同，或者是全局页
     assign match1[i] = (s1_vppn[18:10] == tlb_vppn[i][18:10])
                        && (tlb_ps4MB[i] || (s1_vppn[9:0] == tlb_vppn[i][9:0]))
@@ -110,7 +110,7 @@ generate
     wire cond1 = ~tlb_g[i];     //非全局
     wire cond2 = tlb_g[i];      //全局
     wire cond3 = (s1_asid == tlb_asid[i]);      //同进程
-    wire cond4 = (s1_vppn[18:10] == tlb_vppn[i][18:10])     //同虚页
+    wire cond4 = (s1_vppn[18:10] == tlb_vppn[i][18:10])     //同（大/小）页
                  && (tlb_ps4MB[i] || (s1_vppn[9:0] == tlb_vppn[i][9:0]));
     //清空项
     assign inv_match[i] = (invtlb_op == 5'd0) ? (cond1 || cond2) :      //全部清除
@@ -181,10 +181,10 @@ always @(*) begin
             s0_ppn_t = tlb_ps4MB[k] ? {tlb_ppn0[k][19:9], s0_vppn[8:0]}
                                     : (s0_va_bit12 ? tlb_ppn1[k] : tlb_ppn0[k]);
             s0_ps_t = tlb_ps4MB[k] ? 6'h15 : 6'h0c;
-            s0_plv_t = s0_va_bit12 ? tlb_plv1[k] : tlb_plv0[k];
-            s0_mat_t = s0_va_bit12 ? tlb_mat1[k] : tlb_mat0[k];
-            s0_d_t = s0_va_bit12 ? tlb_d1[k] : tlb_d0[k];
-            s0_v_t = s0_va_bit12 ? tlb_v1[k] : tlb_v0[k];
+            s0_plv_t = tlb_ps4MB[k] ? tlb_plv0[k] : s0_va_bit12 ? tlb_plv1[k] : tlb_plv0[k];
+            s0_mat_t = tlb_ps4MB[k] ? tlb_mat0[k] : s0_va_bit12 ? tlb_mat1[k] : tlb_mat0[k];
+            s0_d_t = tlb_ps4MB[k] ? tlb_d0[k] : s0_va_bit12 ? tlb_d1[k] : tlb_d0[k];
+            s0_v_t = tlb_ps4MB[k] ? tlb_v0[k] : s0_va_bit12 ? tlb_v1[k] : tlb_v0[k];
         end
     end
 end
@@ -203,10 +203,10 @@ always @(*) begin
             s1_ppn_t = tlb_ps4MB[k] ? {tlb_ppn0[k][19:9], s1_vppn[8:0]}
                                     : (s1_va_bit12 ? tlb_ppn1[k] : tlb_ppn0[k]);
             s1_ps_t = tlb_ps4MB[k] ? 6'h15 : 6'h0c;
-            s1_plv_t = s1_va_bit12 ? tlb_plv1[k] : tlb_plv0[k];
-            s1_mat_t = s1_va_bit12 ? tlb_mat1[k] : tlb_mat0[k];
-            s1_d_t = s1_va_bit12 ? tlb_d1[k] : tlb_d0[k];
-            s1_v_t = s1_va_bit12 ? tlb_v1[k] : tlb_v0[k];
+            s1_plv_t = tlb_ps4MB[k] ? tlb_plv0[k] : s1_va_bit12 ? tlb_plv1[k] : tlb_plv0[k];
+            s1_mat_t = tlb_ps4MB[k] ? tlb_mat0[k] : s1_va_bit12 ? tlb_mat1[k] : tlb_mat0[k];
+            s1_d_t = tlb_ps4MB[k] ? tlb_d0[k] : s1_va_bit12 ? tlb_d1[k] : tlb_d0[k];
+            s1_v_t = tlb_ps4MB[k] ? tlb_v0[k] : s1_va_bit12 ? tlb_v1[k] : tlb_v0[k];
         end
     end
 end
